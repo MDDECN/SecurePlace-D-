@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SecurePlaceD | Connection Hub</title>
+    <style>
+        body { background-color: #f4f7f6; font-family: 'Segoe UI', sans-serif; display: flex; justify-content: center; padding: 20px; }
+        .card { background: white; padding: 30px; border-radius: 15px; box-shadow: 0 8px 20px rgba(0,0,0,0.1); width: 100%; max-width: 450px; }
+        h1 { text-align: center; color: #2c3e50; margin-bottom: 5px; }
+        h4 { text-align: center; font-style: italic; color: #7f8c8d; margin-top: 0; }
+        hr { border: 0; border-top: 1px solid #eee; margin: 20px 0; }
+        .hidden { display: none; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; color: #34495e; }
+        input, select { width: 100%; padding: 12px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; font-size: 16px; }
+        .btn { width: 100%; padding: 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 16px; transition: 0.3s; }
+        .btn-primary { background: #3498db; color: white; }
+        .btn-danger { background: #e74c3c; color: white; }
+        .status { margin-top: 20px; padding: 15px; border-radius: 8px; text-align: center; font-size: 0.95em; background: #f8f9fa; border: 1px solid #e9ecef; }
+        .api-display { background: #e8f4fd; padding: 15px; border-radius: 8px; font-family: monospace; text-align: center; border: 1px dashed #3498db; margin: 15px 0; color: #2980b9; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>SecurePlaceD</h1>
+    <h4>Be secure with your connections...</h4>
+    <hr>
+
+    <div id="setup-section">
+        <label>Your Phone:</label>
+        <input type="tel" id="phone" placeholder="e.g. 5511999999999">
+        
+        <label>I am:</label>
+        <select id="role">
+            <option value="parent">Parent (Requester)</option>
+            <option value="son">Child (Sender)</option>
+        </select>
+
+        <label>Relative's Phone:</label>
+        <input type="tel" id="relativePhone" placeholder="Relative's number">
+        
+        <button class="btn btn-primary" onclick="initSystem()">Setup and Access</button>
+    </div>
+
+    <div id="dashboard" class="hidden">
+        <p><strong>Your Security API Key:</strong></p>
+        <div class="api-display" id="displayKey"></div>
+        
+        <hr>
+
+        <div id="parentUI" class="hidden">
+            <label>Confirm API Key:</label>
+            <input type="text" id="parentKey" placeholder="Enter your key">
+            <button class="btn btn-primary" onclick="triggerRequest()">Request Live Location</button>
+        </div>
+
+        <div id="sonUI" class="hidden">
+            <label>Confirm API Key to Refuse:</label>
+            <input type="text" id="sonKey" placeholder="Enter your key">
+            <button class="btn btn-danger" onclick="stopTracking()">Refuse / Block Signal</button>
+        </div>
+
+        <div id="output" class="status">System Ready.</div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getFirestore, doc, setDoc, onSnapshot, updateDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBPTMK-qorx8ePscASP9eaZ5ZDSOvMEIGA",
+      authDomain: "placed-3fce0.firebaseapp.com",
+      projectId: "placed-3fce0",
+      storageBucket: "placed-3fce0.firebasestorage.app",
+      messagingSenderId: "186829777429",
+      appId: "1:186829777429:web:2d07f9916ec3cd270b7c1c"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    let myPhone, role, relativePhone, myKey;
+
+    window.initSystem = async () => {
+        myPhone = document.getElementById('phone').value.trim();
+        role = document.getElementById('role').value;
+        relativePhone = document.getElementById('relativePhone').value.trim();
+        
+        if(!myPhone || !relativePhone) return alert("Please fill in both phone numbers.");
+
+        myKey = "SPD-" + Math.random().toString(36).substr(2, 6).toUpperCase();
+
+        try {
+            await setDoc(doc(db, "users", myPhone), {
+                role: role,
+                relativePhone: relativePhone,
+                apiKey: myKey,
+                requestPending: false,
+                coords: null,
+                lastSeen: new Date().toISOString()
+            });
+
+            document.getElementById('setup-section').classList.add('hidden');
+            document.getElementById('dashboard').classList.remove('hidden');
+            document.getElementById('displayKey').innerText = myKey;
+            
+            if(role === 'parent') {
+                document.getElementById('parentUI').classList.remove('hidden');
+            } else {
+                document.getElementById('sonUI').classList.remove('hidden');
+                listenForRequests();
+            }
+        } catch (error) {
+            alert("Connection error. Check Firestore Rules.");
+        }
+    };
+
+    window.triggerRequest = async () => {
+        const inputKey = document.getElementById('parentKey').value;
+        if(inputKey !== myKey) return alert("Incorrect API Key!");
+
+        document.getElementById('output').innerText = "Requesting... Waiting for child's GPS signal.";
+        
+        await updateDoc(doc(db, "users", relativePhone), {
+            requestPending: true
+        });
+
+        onSnapshot(doc(db, "users", relativePhone), (docSnap) => {
+            const data = docSnap.data();
+            if(data && data.coords) {
+                const url = `https://www.google.com/maps?q=${data.coords.lat},${data.coords.lng}`;
+                document.getElementById('output').innerHTML = `📍 <a href="${url}" target="_blank">Location Received! Open Maps</a>`;
+            }
+        });
+    };
+
+    function listenForRequests() {
+        onSnapshot(doc(db, "users", myPhone), async (snap) => {
+            const data = snap.data();
+            if(data && data.requestPending) {
+                document.getElementById('output').innerText = "Parent is requesting your location...";
+                
+                navigator.geolocation.getCurrentPosition(async (pos) => {
+                    await updateDoc(doc(db, "users", myPhone), {
+                        coords: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+                        requestPending: false 
+                    });
+                    document.getElementById('output').innerText = "Location sent successfully.";
+                }, (err) => {
+                    alert("GPS Access Denied.");
+                }, { enableHighAccuracy: true });
+            }
+        });
+    }
+
+    window.stopTracking = async () => {
+        const inputKey = document.getElementById('sonKey').value;
+        if(inputKey !== myKey) return alert("Incorrect API Key!");
+        
+        await updateDoc(doc(db, "users", myPhone), {
+            coords: null,
+            requestPending: false
+        });
+        document.getElementById('output').innerText = "Signal refused by user.";
+    };
+</script>
+
+</body>
+</html>
